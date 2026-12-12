@@ -118,3 +118,10 @@ def test_wr_delays_are_built_into_sfp_info_defaults(tmp_path, monkeypatch):
     text = sfp.read_text()
     assert "\t\t.dTx = 384000, /* LiteX-WR-NIC build default (ps) */\n\t\t.dRx = -1200,\n" in text
     assert text.index(".alpha = 0") < text.index(".dTx") < text.index("\t},\n};")
+
+    # A reused checkout (SKIP_WRPC_SW_CHECKOUT): new values replace the old ones, none removes them.
+    build.configure_wr_delays((1000, 2000))
+    text = sfp.read_text()
+    assert text.count(".dTx") == 1 and "\t\t.dTx = 1000," in text and "\t\t.dRx = 2000,\n" in text
+    build.configure_wr_delays(None)
+    assert sfp.read_text() == source

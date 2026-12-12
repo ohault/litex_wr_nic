@@ -8,6 +8,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 import os
+import re
 import sys
 import shutil
 import tarfile
@@ -353,11 +354,21 @@ def configure_wr_delays(wr_delays=None):
     WRPC applies sfp_info's delays at each "ptp start". They start from these defaults, and a
     module found in the SFP database still replaces them with its own.
     """
+    from litex_wr_nic.gateware.wr_common import _replace_once
+    path = os.path.join(CLONE_DIR, "dev/sfp.c")
+    # A checkout kept with SKIP_WRPC_SW_CHECKOUT may hold a previous build's defaults: drop them
+    # first, so they are neither kept nor overridden by a second initializer.
+    with open(path, "r", encoding="utf-8") as f:
+        contents = f.read()
+    cleaned = re.sub(r"\t\t\.dTx = -?\d+, /\* LiteX-WR-NIC build default \(ps\) \*/\n"
+        r"\t\t\.dRx = -?\d+,\n", "", contents)
+    if cleaned != contents:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(cleaned)
     if wr_delays is None:
         return
-    from litex_wr_nic.gateware.wr_common import _replace_once
     dtx, drx = wr_delays
-    _replace_once(os.path.join(CLONE_DIR, "dev/sfp.c"),
+    _replace_once(path,
         "\t\t.alpha = 0, /* default value for alpha */\n",
         "\t\t.alpha = 0, /* default value for alpha */\n"
         f"\t\t.dTx = {int(dtx)}, /* LiteX-WR-NIC build default (ps) */\n"
