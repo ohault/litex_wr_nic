@@ -15,6 +15,23 @@ python3 -m litex_wr_nic.wr --csr-csv test/csr.csv load-firmware \
     litex_wr_nic/firmware/spec_a7_wrc_vexriscv.bin --firmware-cpu vexriscv
 ```
 
+`delays` reads or sets the WR link delays that WRPC applies at each `ptp start`
+(`sfp_info.sfp_params.dTx`/`dRx`, in ps), for a target without calibration
+storage or to try a calibration before storing it. It finds `sfp_info` in the
+firmware's `wrc.elf`, checks the structure before writing, writes the delays
+through the WR CPU memory, then restarts PTP through the console (skip with
+`--no-restart`). They hold until the next image or firmware load:
+
+```sh
+python3 -m litex_wr_nic.wr --csr-csv csr.csv --memory-region wr_cpu_ram delays --elf wrc.elf
+python3 -m litex_wr_nic.wr --csr-csv csr.csv --memory-region wr_cpu_ram delays --elf wrc.elf --tx 384000 --rx 0
+```
+
+Keep the `wrc.elf` of each build with its bitstream: a rebuilt firmware moves
+`sfp_info`, and a mismatched ELF is refused. With local WR CPU memory, the
+host reaches addresses above 32 KiB only with the full word address decode of
+the memory's host port.
+
 Use `--host` and `--port` for a remote server. Transport selection belongs to
 `litex_server`; the management commands use the same interface for all of them.
 `--wr-region`, `--memory-region` and `--uart-prefix` support custom integration
