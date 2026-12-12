@@ -429,9 +429,14 @@ re-enters `SYNC_PHASE` for a few seconds; the peaks reached 110 to 134 ps.
 The Acorn's transmit clock is not the cause: a second Acorn, with its own
 oscillator, tracked the first at 8 to 10 ps in both roles, and the Acorn's
 TXPI actuator (`--wr-refclk-tuning txpi`) or `BANDWIDTH="LOW"` on its
-reference MMCM did not change the Tang's 30 to 40 ps. The noise arises on the
-Tang as slave of an Acorn (its receive path, helper or main tuning loop),
-while it tracked a SPEC-A7 master at 2.5 ps; the cause is open. Use the Tang
+reference MMCM did not change the Tang's 30 to 40 ps. Nor does the Tang's
+operating point: as slave of the second Acorn, whose clock runs 12 ppm above
+the first, its main command sat near the top of its range (61 700 to 64 000
+instead of 25 000 to 28 000) with the same 38 ps. The noise arises on the
+Tang as slave of an Acorn, while it tracked a SPEC-A7 master at 2.5 ps with an
+earlier image; whether the Tang's receive path passes transmit jitter that an
+Acorn's own receiver filters out is open, and needs the SPEC-A7 measurement
+repeated with the current image. Use the Tang
 as master of this pair for clean servo statistics.
 
 These are servo statistics. Absolute accuracy still requires the receive
