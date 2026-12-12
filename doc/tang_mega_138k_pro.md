@@ -254,8 +254,11 @@ calibration storage, so the delays are written into `sfp_info` in the WR CPU
 RAM from the host (`wr_cpu_ram` plus the symbol address from the firmware's
 `wrc.elf`) after each load; they hold until the next load. Host access above
 the first 32 KiB of that RAM needs the local-memory host port fix
-(`wr_cpu: decode the full word address on the local memory host port`). The
-value belongs to this pair of boards, lanes and cable.
+(`wr_cpu: decode the full word address on the local memory host port`).
+A second Acorn on the Tang's SFP0, with another DAC, aligned with the same
+384 ns (Tang 7 to 9 ns, Acorn a mean of 16 ns in 16 ns steps, `crtt`
+567.2 ns), so the value holds for this Tang and Acorn design pair on both
+lanes.
 
 ## Receive latency
 
