@@ -245,6 +245,18 @@ one direction. The offset is the uncalibrated link asymmetry, about 380 ns of
 the 951 ns round trip (Tang to Acorn the longer direction), and is corrected by
 the per-board `delta_tx`/`delta_rx` calibration, not by the PPS paths.
 
+Setting the Tang's transmit delay to 384 ns (`sfp_info.sfp_params.dTx` =
+384000 ps, `dRx` = 0, then `ptp stop` and `ptp start`) removed it: the Tang
+then saw the Acorn's PPS 7 to 8 ns after its second and the Acorn saw the
+Tang's 16 ns after its own, an offset within the Acorn's 16 ns resolution,
+and `crtt` dropped by the same 384 ns to 567.5 ns. The firmware has no
+calibration storage, so the delays are written into `sfp_info` in the WR CPU
+RAM from the host (`wr_cpu_ram` plus the symbol address from the firmware's
+`wrc.elf`) after each load; they hold until the next load. Host access above
+the first 32 KiB of that RAM needs the local-memory host port fix
+(`wr_cpu: decode the full word address on the local memory host port`). The
+value belongs to this pair of boards, lanes and cable.
+
 ## Receive latency
 
 The GTR's fabric RX clock is the CDR recovered clock divided down to the word
@@ -575,10 +587,10 @@ The subsampler supports factors 1–16.
 
 ## Remaining work
 
-- Calibrate the Tang's `delta_tx`/`delta_rx`: against the Acorn its WR time
-  runs about 190 ns ahead (see [PPS](#pps)), from the uncalibrated link
-  asymmetry. Then measure the absolute accuracy against an independent
-  reference: the servo statistics do not establish absolute timing.
+- Store the Tang's calibration: a 384 ns transmit delay aligns it with the
+  Acorn to within 16 ns (see [PPS](#pps)), but it is written to RAM after each
+  load. Split it per board against a calibrated reference and measure the
+  absolute accuracy: the servo statistics do not establish absolute timing.
 - Add calibration storage so `sfp match` can apply a module's delays, and
   read the diagnostics page (A2h) if module monitoring is wanted.
 - PHY loopback and exhaustive 8b/10b error/disparity checking are not
