@@ -250,11 +250,19 @@ Setting the Tang's transmit delay to 384 ns (`sfp_info.sfp_params.dTx` =
 then saw the Acorn's PPS 7 to 8 ns after its second and the Acorn saw the
 Tang's 16 ns after its own, an offset within the Acorn's 16 ns resolution,
 and `crtt` dropped by the same 384 ns to 567.5 ns. The firmware has no
-calibration storage, so the delays are written into `sfp_info` in the WR CPU
-RAM from the host (`wr_cpu_ram` plus the symbol address from the firmware's
-`wrc.elf`) after each load; they hold until the next load. Host access above
-the first 32 KiB of that RAM needs the local-memory host port fix
-(`wr_cpu: decode the full word address on the local memory host port`).
+calibration storage. To try a value, write it into `sfp_info` from the host,
+which also restarts PTP; it holds until the next load:
+
+```sh
+python3 -m litex_wr_nic.wr --csr-csv <output-dir>/csr.csv --memory-region wr_cpu_ram \
+    delays --elf <output-dir>/wrc.elf --tx 384000 --rx 0
+```
+
+See [WR management](wr_management.md). This reaches `sfp_info` above the first
+32 KiB of the WR CPU RAM only with the full word address decode of the local
+memory's host port. To keep a value, build it into the firmware with
+`--wr-delays 384000 0` (see [Build](#build)).
+
 A second Acorn on the Tang's SFP0, with another DAC, aligned with the same
 384 ns (Tang 7 to 9 ns, Acorn a mean of 16 ns in 16 ns steps, `crtt`
 567.2 ns), so the value holds for this Tang and Acorn design pair on both
@@ -610,10 +618,11 @@ The subsampler supports factors 1–16.
 
 ## Remaining work
 
-- Store the Tang's calibration: a 384 ns transmit delay aligns it with the
-  Acorn to within 16 ns (see [PPS](#pps)), but it is written to RAM after each
-  load. Split it per board against a calibrated reference and measure the
-  absolute accuracy: the servo statistics do not establish absolute timing.
+- Calibrate the Tang per board: a 384 ns transmit delay aligns it with the
+  Acorn to within 16 ns (see [PPS](#pps)), built into the firmware with
+  `--wr-delays` or written from the host, but it belongs to this board pair.
+  Split it per board against a calibrated reference and measure the absolute
+  accuracy: the servo statistics do not establish absolute timing.
 - Add calibration storage so `sfp match` can apply a module's delays, and
   read the diagnostics page (A2h) if module monitoring is wanted.
 - PHY loopback and exhaustive 8b/10b error/disparity checking are not
