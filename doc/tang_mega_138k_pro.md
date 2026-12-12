@@ -426,15 +426,13 @@ slave of the Acorn gave 30 to 43 ps. Consecutive samples are uncorrelated
 `SYNC_PHASE` on any single offset above 120 ps (twice
 `WRH_SERVO_OFFSET_STABILITY_THRESHOLD`), so a slave Tang occasionally
 re-enters `SYNC_PHASE` for a few seconds; the peaks reached 110 to 134 ps.
-The Acorn master's tuning command stays at neutral, and neither its TXPI
-actuator (`--wr-refclk-tuning txpi`) nor `BANDWIDTH="LOW"` on its reference
-MMCM changed the noise (37 and 32 ps). The same Tang tracks a SPEC-A7 master
-at 2.5 ps, so the noise most likely comes with the Acorn's transmit clock: its
-SerDes reference is made in fabric from the 200 MHz oscillator (MMCM to
-`GTGREFCLK`), and its own helper clock shares that oscillator, which hides the
-jitter from its own measurements as a slave. A SPEC-A7 slave of the Acorn, or
-a dedicated reference into the Acorn's transceiver, would confirm it. Use the
-Tang as master of this pair for clean servo statistics.
+The Acorn's transmit clock is not the cause: a second Acorn, with its own
+oscillator, tracked the first at 8 to 10 ps in both roles, and the Acorn's
+TXPI actuator (`--wr-refclk-tuning txpi`) or `BANDWIDTH="LOW"` on its
+reference MMCM did not change the Tang's 30 to 40 ps. The noise arises on the
+Tang as slave of an Acorn (its receive path, helper or main tuning loop),
+while it tracked a SPEC-A7 master at 2.5 ps; the cause is open. Use the Tang
+as master of this pair for clean servo statistics.
 
 These are servo statistics. Absolute accuracy still requires the receive
 latency/bitslide calibration, board and module delay and asymmetry
