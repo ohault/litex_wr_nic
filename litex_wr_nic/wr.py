@@ -41,28 +41,37 @@ SFP_INFO_ALPHA     = 20
 SFP_INFO_DTX       = 28
 SFP_INFO_DRX       = 32
 SFP_INFO_IN_DB     = 40
+SFP_NOT_MATCHED    = 1
 SFP_MATCHED        = 2
 
 # ELF Symbols --------------------------------------------------------------------------------------
 
 def elf_symbol(data, name):
-    """Value of symbol ``name`` in a little-endian ELF32 image (the WRPC ``wrc.elf``)."""
+    """Value of the defined symbol ``name`` in a little-endian ELF32 image (the WRPC ``wrc.elf``).
+
+    Undefined references are skipped, and a global definition is preferred over a local one.
+    """
     if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
         raise ValueError("Not a little-endian ELF32 file.")
     shoff,            = struct.unpack_from("<I", data, 0x20)
     shentsize, shnum  = struct.unpack_from("<HH", data, 0x2e)
     sections = [struct.unpack_from("<10I", data, shoff + i*shentsize) for i in range(shnum)]
+    found    = []
     for section in sections:
         if section[1] != 2: # SHT_SYMTAB.
             continue
         offset, size, link, entsize = section[4], section[5], section[6], section[9] or 16
         strtab = sections[link][4]
         for entry in range(offset, offset + size, entsize):
-            st_name, st_value = struct.unpack_from("<II", data, entry)
+            st_name, st_value, _, st_info, _, st_shndx = struct.unpack_from("<IIIBBH", data, entry)
+            if st_shndx == 0: # SHN_UNDEF.
+                continue
             end = data.index(b"\0", strtab + st_name)
             if data[strtab + st_name:end] == name.encode():
-                return st_value
-    raise KeyError(f"Symbol {name} not found.")
+                found.append((st_info >> 4 != 1, st_value)) # STB_GLOBAL first.
+    if not found:
+        raise KeyError(f"Symbol {name} not found.")
+    return sorted(found)[0][1]
 
 def decode_sfp_info(raw):
     alpha,    = struct.unpack_from("<q", raw, SFP_INFO_ALPHA)
@@ -81,7 +90,15 @@ def check_sfp_info(raw):
     version, = struct.unpack_from("<I", raw, 0)
     if version != SFP_INFO_VERSION:
         return f"version {version}, expected {SFP_INFO_VERSION}"
-    pn = raw[SFP_INFO_PN:SFP_INFO_PN + SFP_INFO_PN_LEN].rstrip(b"\0")
+    pn       = raw[SFP_INFO_PN:SFP_INFO_PN + SFP_INFO_PN_LEN].rstrip(b"\0")
+    alpha,   = struct.unpack_from("<q", raw, SFP_INFO_ALPHA)
+    in_db,   = struct.unpack_from("<i", raw, SFP_INFO_IN_DB)
+    if not pn:
+        # No module read yet (no module, or its EEPROM did not answer): WRPC copies the part
+        # number before matching, so nothing was matched and alpha keeps its default.
+        if in_db not in (0, SFP_NOT_MATCHED) or alpha != 0:
+            return "no part number, but a module match or an alpha is set"
+        return None
     if not pn.strip() or any(not 0x20 <= c < 0x7f for c in pn):
         return f"part number {bytes(pn)!r} is not printable"
     return None
@@ -212,6 +229,11 @@ class WRClient:
         return decode_sfp_info(raw)
 
     def write_delays(self, offset, dtx_ps, drx_ps):
+        if self.cpu_type == "external":
+            # A SoC-provided CPU (the Tang's AE350) may hold sfp_info in a write-back data cache:
+            # the CPU would not see the host's write, and the host's read-back would not show it.
+            raise RuntimeError("Cannot set the WR delays of a SoC-provided CPU from the host; "
+                "build them into the firmware instead.")
         self.read_sfp_info(offset)
         self.write_bytes(offset + SFP_INFO_DTX, struct.pack("<ii", dtx_ps, drx_ps))
         info = self.read_sfp_info(offset)

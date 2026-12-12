@@ -346,12 +346,15 @@ def test_time_snapshot_command_and_stopped_clock_timeout():
 
 # WR Link Delays -----------------------------------------------------------------------------------
 
-def _elf32(symbols):
-    """Minimal little-endian ELF32 with a symbol table (section 1) and its strings (section 2)."""
+def _elf32(symbols, extra=()):
+    """Minimal little-endian ELF32 with a symbol table (section 1) and its strings (section 2).
+
+    ``extra`` adds (name, value, st_info, st_shndx) entries ahead of ``symbols``.
+    """
     strtab = b"\0"
     syms   = [bytes(16)]
-    for name, value in symbols.items():
-        syms.append(struct.pack("<IIIBBH", len(strtab), value, 4, 0x11, 0, 3))
+    for name, value, info, shndx in list(extra) + [(n, v, 0x11, 3) for n, v in symbols.items()]:
+        syms.append(struct.pack("<IIIBBH", len(strtab), value, 4, info, 0, shndx))
         strtab += name.encode() + b"\0"
     symtab = b"".join(syms)
     shoff  = 52 + len(symtab) + len(strtab)
@@ -362,8 +365,8 @@ def _elf32(symbols):
     return header + symtab + strtab + sections
 
 
-def _sfp_info(version=1, pn=b"S+DA001         ", dtx=0, drx=0, in_db=1):
-    raw  = struct.pack("<I", version) + pn + struct.pack("<qiiB", 0, dtx, drx, 0)
+def _sfp_info(version=1, pn=b"S+DA001         ", dtx=0, drx=0, in_db=1, alpha=0):
+    raw  = struct.pack("<I", version) + pn + struct.pack("<qiiB", alpha, dtx, drx, 0)
     raw += bytes(SFP_INFO_IN_DB - len(raw)) + struct.pack("<i", in_db)
     return raw + bytes(SFP_INFO_SIZE - len(raw))
 
@@ -416,3 +419,40 @@ def test_delays_refuse_a_structure_from_another_firmware():
         assert len([op for op in bus.operations if op[0] == "write"]) == writes
     with pytest.raises(ValueError):
         wr.read_sfp_info(0x1fe)
+
+
+def test_elf_symbol_skips_undefined_and_prefers_global():
+    image = _elf32({"sfp_info": 0x191ac}, extra=[
+        ("sfp_info", 0, 0x10, 0),       # Undefined reference.
+        ("sfp_info", 0x2000, 0x01, 3),  # Local static of the same name.
+    ])
+    assert elf_symbol(image, "sfp_info") == 0x191ac
+    with pytest.raises(KeyError):
+        elf_symbol(_elf32({}, extra=[("sfp_info", 0, 0x10, 0)]), "sfp_info")
+
+
+def test_delays_accept_an_unidentified_module():
+    # No module read yet: empty part number, not matched, default alpha.
+    bus = Bus(external=True, info=True)
+    wr  = WRClient(bus)
+    wr.size = 0x200
+    _seed(bus, True, 0x100, _sfp_info(pn=bytes(16), in_db=0))
+    info = wr.write_delays(0x100, 384000, 0)
+    assert (info["pn"], info["dtx_ps"], info["matched"]) == ("", 384000, False)
+    # An empty part number with a match or an alpha is something else: refused.
+    for offset, raw in ((0x140, _sfp_info(pn=bytes(16), in_db=2)),
+                        (0x180, _sfp_info(pn=bytes(16), in_db=0, alpha=7))):
+        _seed(bus, True, offset, raw)
+        with pytest.raises(RuntimeError):
+            wr.read_sfp_info(offset)
+
+
+def test_delays_refuse_a_soc_provided_cpu():
+    bus = Bus(external=True, info=True, cpu="external")
+    wr  = WRClient(bus)
+    wr.size = 0x200
+    _seed(bus, True, 0x100, _sfp_info())
+    assert wr.read_sfp_info(0x100)["pn"] == "S+DA001"
+    with pytest.raises(RuntimeError, match="SoC-provided"):
+        wr.write_delays(0x100, 1000, 0)
+    assert not [op for op in bus.operations if op[0] == "write"]

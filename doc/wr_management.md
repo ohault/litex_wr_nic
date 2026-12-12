@@ -32,6 +32,13 @@ Keep the `wrc.elf` of each build with its bitstream: a rebuilt firmware moves
 host reaches addresses above 32 KiB only with the full word address decode of
 the memory's host port.
 
+The delays can be set before any SFP module was identified (no module, or an
+EEPROM that does not answer): the empty part number is accepted as long as no
+module was matched. The restart starts PTP even if it was stopped, so use
+`--no-restart` while PTP is stopped on purpose. A SoC-provided WR CPU (the
+Tang's AE350) is refused: its write-back data cache may hide the host's write.
+Build the delays into its firmware instead.
+
 Use `--host` and `--port` for a remote server. Transport selection belongs to
 `litex_server`; the management commands use the same interface for all of them.
 `--wr-region`, `--memory-region` and `--uart-prefix` support custom integration
