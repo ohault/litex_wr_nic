@@ -419,6 +419,23 @@ bench-calibrated center `810000`:
   `TRACK_PHASE`; over 5 minutes its reported offset had a mean of −0.8 ps
   and a standard deviation of 1.2 ps (extremes −3/+2 ps).
 
+Against the Acorn (`acorn_wr_nic.py`, SFP0 or SFP1), the Tang as master
+gave Acorn-reported offsets of 7 to 9 ps standard deviation, but the Tang as
+slave of the Acorn gave 30 to 43 ps. Consecutive samples are uncorrelated
+(white measurement noise, not wander), and PPSI leaves `TRACK_PHASE` for
+`SYNC_PHASE` on any single offset above 120 ps (twice
+`WRH_SERVO_OFFSET_STABILITY_THRESHOLD`), so a slave Tang occasionally
+re-enters `SYNC_PHASE` for a few seconds; the peaks reached 110 to 134 ps.
+The Acorn master's tuning command stays at neutral, and neither its TXPI
+actuator (`--wr-refclk-tuning txpi`) nor `BANDWIDTH="LOW"` on its reference
+MMCM changed the noise (37 and 32 ps). The same Tang tracks a SPEC-A7 master
+at 2.5 ps, so the noise most likely comes with the Acorn's transmit clock: its
+SerDes reference is made in fabric from the 200 MHz oscillator (MMCM to
+`GTGREFCLK`), and its own helper clock shares that oscillator, which hides the
+jitter from its own measurements as a slave. A SPEC-A7 slave of the Acorn, or
+a dedicated reference into the Acorn's transceiver, would confirm it. Use the
+Tang as master of this pair for clean servo statistics.
+
 These are servo statistics. Absolute accuracy still requires the receive
 latency/bitslide calibration, board and module delay and asymmetry
 calibration, and independent PPS measurements, as for the other boards.
