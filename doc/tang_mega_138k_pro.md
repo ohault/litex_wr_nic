@@ -157,6 +157,45 @@ after loading. The FPGA reaches
 the chip through the dock's 8-way I2C multiplexer (channel 3); the same host
 path with `main_i2c_sel` selects the SFP0/SFP1 EEPROMs on channels 0/1.
 
+## PCIe NIC
+
+`tang_mega_138k_pro_liteeth_nic.py --with-pcie --eth-phy rgmii` builds a
+LitePCIe/LiteEth NIC: the dock's PCIe x4 edge (Gowin hard controller,
+LitePCIe `GW5APCIEPHY`, 64-bit core datapath, MSI) carries a LiteEth MAC on the
+dock's RJ45 port (RGMII PHY, 25 MHz reference from the FPGA on `ephy_clk`) to
+the host, through the NIC driver in `litex_wr_nic/software/kernel`, as on the
+Acorn. It has no White Rabbit and no PTM (the Gowin IP has none). UARTBone stays
+on the debugger UART for host-less checks; LED 0 shows the PCIe link.
+
+```sh
+python3 tang_mega_138k_pro_liteeth_nic.py --build --eth-phy rgmii --with-pcie \
+    --pcie-serdes-csr <x4.csr> --output-dir build/tang-pcie-nic
+```
+
+- The GW5 SerDes needs a configuration (`.csr`) for the PCIe quad (Q0, reference
+  clock Q0 REFCLK0 from the slot), and the LitePCIe IP does not provide one yet
+  (LitePCIe PR #272 generates it). `--pcie-serdes-csr` loads one with `set_csr`;
+  its trailer sets the IDs (`0xb000c8`), class (`0xb000cc`) and BAR0 size
+  (`0xb00048`, 1 MB). Without it Gowin stops with `CM2031`.
+- The PLL outputs are declared on the PLL pins, the 125 MHz PCIe clock as
+  `pcie_clk`, which LitePCIe's false paths name; `serdesRetiming` is enabled.
+- The IP enumerates as Gowin `22c2:1100`, which the driver already lists; its
+  class is 05/80 unless the `.csr` changes it to 02/00.
+- The script writes the PCIe software headers into the driver directory unless
+  `--skip-software-headers`.
+- SFP and PCIe cannot be combined yet: both use the GW5 SerDes, and Gowin takes
+  one configuration for all quads (the PCIe template also writes the Q1
+  reference mux), so the script refuses `--with-pcie` with the SFP PHY.
+
+With the x4 `.csr` of PCIe-Lab-on-Chip (Gowin template plus the trailer above),
+Gowin 1.9.12 builds the NIC and meets timing at the default 75 MHz system clock:
+`sys_clk` 77.1 MHz, `pcie_clk` 128.1 MHz (125 MHz required, +0.19 ns worst, at
+the hard controller's RX interface), RGMII receive clock 129.8 MHz. At 100 MHz,
+`sys_clk` reached 94.5 MHz and `pcie_clk` failed by 1.3 ns in total. The NIC
+driver compiles against the generated headers. The NIC has not been tested on
+hardware yet: on this dock, enumeration needs a host slot, and JTAG is wired to
+the PCIe edge (A5-A8), so in a slot images must come from flash.
+
 ## SFP module identification
 
 WRPC bit-bangs the module EEPROM (SFF-8472 A0h) from its own GPIO, but on
