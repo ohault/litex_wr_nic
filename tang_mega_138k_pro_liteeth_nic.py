@@ -60,7 +60,7 @@ from litex_wr_nic.gateware.soc import LiteXWRNICSoC
 # CRG ----------------------------------------------------------------------------------------------
 
 class CRG(LiteXModule):
-    def __init__(self, platform, sys_clk_freq, with_pcie=False, with_rgmii=False):
+    def __init__(self, platform, sys_clk_freq, with_pcie=False, with_rgmii=False, pcie_rst_n=None):
         self.cd_sys = ClockDomain()
         self.cd_por = ClockDomain(reset_less=True)
 
@@ -80,8 +80,12 @@ class CRG(LiteXModule):
             pll.vco_freq_range = (650e6, 1300e6) # GW5AST-138 PLL limits (Gowin UG306).
             self.comb += pll.reset.eq(por != 0)
             pll.register_clkin(clk50, 50e6)
-            pll.create_clkout(self.cd_sys,      sys_clk_freq)
+            pll.create_clkout(self.cd_sys,      sys_clk_freq, with_reset=False)
             pll.create_clkout(self.cd_crg_pcie, 125e6, with_reset=False)
+            # The NIC resets while the host holds PERST# (its reboots), so the MAC, the DMAs and the
+            # PHY's sys-side datapath restart clean: the dock runs on its own supply and otherwise
+            # keeps a state left by a failed transfer across host reboots.
+            self.specials += AsyncResetSynchronizer(self.cd_sys, ~pll.locked | ~pcie_rst_n)
             # Declare the PLL outputs on the PLL pins (Gowin does not take PLL output nets as
             # clocks). The PCIe clock is named pcie_clk: LitePCIe's false paths refer to it.
             config = pll.compute_config()
@@ -114,7 +118,7 @@ class CRG(LiteXModule):
 
 class BaseSoC(LiteXWRNICSoC):
     def __init__(self, eth_phy="1000basex", sfp=0, with_pcie=False, sys_clk_freq=None,
-        pcie_serdes_csr=None):
+        pcie_serdes_csr=None, with_pcie_analyzer=False, analyzer_csv="analyzer.csv"):
         if with_pcie and eth_phy == "1000basex":
             raise ValueError("The SFP ports and PCIe both use the GW5 SerDes, which needs a combined "
                 "configuration that is not supported yet: use --eth-phy rgmii with --with-pcie.")
@@ -123,7 +127,9 @@ class BaseSoC(LiteXWRNICSoC):
         platform = sipeed_tang_mega_138k_pro.Platform()
 
         # CRG / SoC --------------------------------------------------------------------------------
-        self.crg = CRG(platform, sys_clk_freq, with_pcie=with_pcie, with_rgmii=eth_phy == "rgmii")
+        pcie_pads = platform.request("pcie") if with_pcie else None
+        self.crg = CRG(platform, sys_clk_freq, with_pcie=with_pcie, with_rgmii=eth_phy == "rgmii",
+            pcie_rst_n = None if pcie_pads is None else pcie_pads.rst_n)
         if with_pcie:
             ident = "LitePCIe/LiteEth NIC with Tang Mega 138K Pro (RJ45)"
         elif eth_phy == "rgmii":
@@ -156,12 +162,20 @@ class BaseSoC(LiteXWRNICSoC):
         if with_pcie:
             # x4 Gowin hard controller on the dock's PCIe edge (reference clock on Q0 REFCLK0);
             # its prebuilt IP has no PTM and reports class 05/80, Gowin ID 22c2:1100.
-            self.pcie_phy = GW5APCIEPHY(platform, platform.request("pcie"),
+            self.pcie_phy = GW5APCIEPHY(platform, pcie_pads,
                 nlanes     = 4,
                 data_width = 64,
                 cd         = "sys",
                 bar0_size  = 0x100000,
+                # Whole TLPs to the hard IP (no bubbles inside a TLP after the sys->pcie crossing)
+                # and TL counters readable over UARTBone. "two_cycle" deadlocks this hard IP: it
+                # held tl_tx_wait so that no beat was ever taken (first CplD never sent).
+                with_tx_packet_buffer = True,
+                tx_wait_mode          = "same_cycle",
+                with_tl_counters      = True,
             )
+            # PERST# has no pull-up on the dock: standalone it would float and hold the NIC in reset.
+            platform.toolchain.additional_cst_commands.append('IO_PORT "pcie_rst_n" PULL_MODE=UP;')
             self.add_pcie_nic(pcie_phy=self.pcie_phy, eth_phys=[self.ethphy], with_ptm=False)
             # The GW5 SerDes needs a configuration (csr) for its PCIe quad; the LitePCIe IP has
             # none yet, so it is given here. serdesRetiming relaxes the hard-block paths.
@@ -170,6 +184,21 @@ class BaseSoC(LiteXWRNICSoC):
                 platform.toolchain.additional_tcl_commands.append(
                     f"set_csr {os.path.abspath(pcie_serdes_csr)}")
             self.comb += platform.request("led_n", 0).eq(~self.pcie_phy._link_status.fields.status)
+            if with_pcie_analyzer:
+                # TLP streams at the Gowin hard IP boundary (pcie domain): with the same-cycle
+                # handshake, tx.ready is ~tl_tx_wait, so this shows how wait answers valid.
+                from litescope import LiteScopeAnalyzer
+                tx = self.pcie_phy.tx_datapath.source
+                rx = self.pcie_phy.rx_datapath.sink
+                self.analyzer = LiteScopeAnalyzer([
+                        tx.valid, tx.first, tx.last, tx.ready, tx.be, tx.dat[:32],
+                        rx.valid, rx.first, rx.last, rx.ready, rx.dat[:32],
+                    ],
+                    depth        = 256,
+                    clock_domain = "pcie",
+                    samplerate   = 125e6,
+                    csr_csv      = analyzer_csv,
+                )
             return
 
         # Link Events (1000BASE-X) -----------------------------------------------------------------
@@ -217,6 +246,8 @@ def main():
     parser.add_argument("--pcie-serdes-csr", default=None,
         help="GW5 SerDes configuration (.csr) for the PCIe quad, loaded with set_csr; Gowin "
              "requires one and the LitePCIe IP does not provide it yet.")
+    parser.add_argument("--with-pcie-analyzer", action="store_true",
+        help="LiteScope capture of the TLP streams at the Gowin PCIe hard IP (over UARTBone).")
     parser.add_argument("--sys-clk-freq", default=None, type=float,
         help="System clock frequency (default: 50 MHz, 75 MHz with --with-pcie).")
     parser.add_argument("--output-dir", default=None,                        help="Build output directory.")
@@ -226,7 +257,9 @@ def main():
 
     try:
         soc = BaseSoC(eth_phy=args.eth_phy, sfp=args.sfp, with_pcie=args.with_pcie,
-            sys_clk_freq=args.sys_clk_freq, pcie_serdes_csr=args.pcie_serdes_csr)
+            sys_clk_freq=args.sys_clk_freq, pcie_serdes_csr=args.pcie_serdes_csr,
+            with_pcie_analyzer=args.with_pcie_analyzer,
+            analyzer_csv=os.path.join(args.output_dir or ".", "analyzer.csv"))
     except ValueError as e:
         parser.error(str(e))
     builder = Builder(soc, output_dir=args.output_dir,
